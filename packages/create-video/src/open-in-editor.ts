@@ -11,12 +11,16 @@
  * LICENSE file in the root directory of this source tree.
  */
 import type {ChildProcess} from 'node:child_process';
-import child_process, {exec} from 'node:child_process';
+import child_process, {exec, execFile} from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import util from 'node:util';
 import {Log} from './log';
+import {
+	getEditorBinaryLookup,
+	getWindowsCmdEditorSpawnOptions,
+} from './windows-editor-spawn';
 
 const execProm = util.promisify(exec);
 
@@ -586,16 +590,14 @@ export async function launchEditor({
 		_childProcess.kill('SIGKILL');
 	}
 
-	const isWin = os.platform() === 'win32';
-	const where = isWin ? 'where' : 'which';
-
 	const binaryToUse = await new Promise<string>((resolve) => {
 		if (editor.command === editor.process) {
 			resolve(editor.command);
 			return;
 		}
 
-		child_process.exec(`${where} "${editor.command}"`, (err) => {
+		const lookup = getEditorBinaryLookup(editor.command, os.platform());
+		execFile(lookup.command, lookup.args, lookup.options, (err) => {
 			if (err) {
 				resolve(editor.process);
 			} else {
@@ -606,11 +608,12 @@ export async function launchEditor({
 
 	if (process.platform === 'win32') {
 		// On Windows, launch the editor in a shell because spawn can only
-		// launch .exe files.
+		// launch .exe files. Use argv + windowsHide so the intermediate
+		// cmd.exe console does not flash.
 		_childProcess = child_process.spawn(
 			'cmd.exe',
 			['/C', binaryToUse].concat(args),
-			{stdio: 'inherit', detached: true},
+			getWindowsCmdEditorSpawnOptions(),
 		);
 	} else {
 		_childProcess = child_process.spawn(binaryToUse, args, {stdio: 'inherit'});
